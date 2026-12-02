@@ -21,6 +21,7 @@ mod config;
 mod gui;
 mod input;
 mod overlay;
+mod preview;
 mod server;
 mod state;
 mod status;
@@ -201,6 +202,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config::spawn_watcher(shared.clone(), config_path);
     spawn_open_settings_listener();
     overlay::spawn(shared.clone());
+    preview::spawn(shared.clone());
     status::spawn(shared.clone());
     tray::spawn(shared.clone());
     if first_run {

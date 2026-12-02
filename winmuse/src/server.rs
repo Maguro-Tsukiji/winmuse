@@ -218,6 +218,9 @@ impl CuServer {
         }
         let result = self.dispatch_body(name, args);
         log("ok");
+        if result.is_error != Some(true) {
+            crate::preview::push_after_action(&self.shared, name, args);
+        }
         result
     }
 
@@ -428,6 +431,7 @@ impl CuServer {
             _ => {
                 // operation_status
                 let op = self.shared.op.lock().unwrap();
+                let pv = self.shared.preview.lock().unwrap();
                 (
                     text(json!({
                         "active": op.active,
@@ -438,6 +442,9 @@ impl CuServer {
                         "shown_mode": op.shown_mode.map(|m| m.as_str()),
                         "hwnd": op.hwnd,
                         "label": op.label,
+                        "preview_visible": pv.visible,
+                        "preview_label": pv.label,
+                        "preview_enabled": cfg.preview_enabled,
                         "seconds_since_last_call": op.last_call.map(|t| (t.elapsed().as_secs_f64() * 10.0).round() / 10.0),
                         "profile": cfg.profile.as_str(),
                         "profile_chosen": cfg.profile_chosen,

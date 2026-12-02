@@ -64,3 +64,8 @@ lang = ""
 # Custom toast text for the active state; empty = built-in wording.
 # title = ""
 # sub = ""
+
+[preview]
+# The action preview window (top-right; shows what the agent just
+# did, with Bring to front / Close buttons; never steals focus).
+enabled = true

@@ -3,13 +3,13 @@
 use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT};
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+    PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-    ShowWindow, WindowFromPoint, GA_ROOT, SW_RESTORE,
+    BringWindowToTop, EnumWindows, GetAncestor, GetCursorPos, GetForegroundWindow,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, SetForegroundWindow, ShowWindow, WindowFromPoint, GA_ROOT, SW_RESTORE,
 };
 
 pub fn cursor_pos() -> (i32, i32) {
@@ -75,6 +75,51 @@ pub fn focus_window(title: &str) -> Result<String, String> {
                  clicking a visible area of the window raises it instead"
             ))
         }
+    }
+}
+
+/// Raw handle of the foreground window, or 0.
+pub fn foreground_hwnd() -> isize {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            0
+        } else {
+            hwnd.0 as isize
+        }
+    }
+}
+
+/// Raise a window to the foreground (the preview window's "bring
+/// to front" button). A background process normally loses the
+/// foreground-lock race, so attach to the current foreground
+/// thread's input queue for the duration of the call — the
+/// standard workaround. Returns whether the target ended up
+/// foreground.
+pub fn raise_window(raw: isize) -> bool {
+    unsafe {
+        let hwnd = HWND(raw as *mut core::ffi::c_void);
+        if raw == 0 || !IsWindow(Some(hwnd)).as_bool() {
+            return false;
+        }
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let fg = GetForegroundWindow();
+        let cur = GetCurrentThreadId();
+        let fg_thread = if fg.0.is_null() {
+            0
+        } else {
+            GetWindowThreadProcessId(fg, None)
+        };
+        let attached =
+            fg_thread != 0 && fg_thread != cur && AttachThreadInput(cur, fg_thread, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let ok = SetForegroundWindow(hwnd).as_bool();
+        if attached {
+            let _ = AttachThreadInput(cur, fg_thread, false);
+        }
+        ok || GetForegroundWindow() == hwnd
     }
 }
 

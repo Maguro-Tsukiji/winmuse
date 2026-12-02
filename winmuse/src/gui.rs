@@ -64,6 +64,7 @@ struct Txt {
     token_client: &'static str,
     overlay_heading: &'static str,
     overlay_enable: &'static str,
+    preview_enable: &'static str,
     toast_lang_label: &'static str,
     toast_lang_opts: [&'static str; 3],
     toast_title: &'static str,
@@ -107,6 +108,7 @@ const JA: Txt = Txt {
     token_client: "クライアント側: client.py --token <設定したトークン>（トークン自体はここには表示しません）",
     overlay_heading: "オーバーレイ",
     overlay_enable: "操作中オーバーレイ（発光フレーム＋トースト）を表示する",
+    preview_enable: "アクションのプレビュー窓を表示する（右上・フォーカスを奪わない）",
     toast_lang_label: "トーストの言語",
     toast_lang_opts: ["おまかせ（OS の言語）", "日本語", "English"],
     toast_title: "トースト題（操作中）:",
@@ -150,6 +152,7 @@ const EN: Txt = Txt {
     token_client: "Client: client.py --token <your token> (the token itself is not shown here)",
     overlay_heading: "Overlay",
     overlay_enable: "Show the operation overlay (glow frame + toast)",
+    preview_enable: "Show the action preview window (top-right, never steals focus)",
     toast_lang_label: "Toast language",
     toast_lang_opts: ["Auto (OS language)", "Japanese", "English"],
     toast_title: "Toast title (operating):",
@@ -233,6 +236,7 @@ struct SettingsApp {
     audit_enabled: bool,
     token: String,
     overlay_enabled: bool,
+    preview_enabled: bool,
     overlay_lang: usize, // 0 auto, 1 ja, 2 en
     overlay_title: String,
     overlay_sub: String,
@@ -255,6 +259,7 @@ impl SettingsApp {
             audit_enabled: cfg.audit_enabled,
             token: cfg.auth_token.clone().unwrap_or_default(),
             overlay_enabled: cfg.overlay_enabled,
+            preview_enabled: cfg.preview_enabled,
             overlay_lang: match cfg.overlay_lang.as_str() {
                 "ja" => 1,
                 "en" => 2,
@@ -312,6 +317,7 @@ impl SettingsApp {
         let token = self.token.trim().to_string();
         cfg.auth_token = if token.is_empty() { None } else { Some(token) };
         cfg.overlay_enabled = self.overlay_enabled;
+        cfg.preview_enabled = self.preview_enabled;
         cfg.overlay_lang = match self.overlay_lang {
             1 => "ja".to_string(),
             2 => "en".to_string(),
@@ -480,6 +486,7 @@ impl eframe::App for SettingsApp {
                 ui.add_space(10.0);
                 ui.heading(t.overlay_heading);
                 ui.checkbox(&mut self.overlay_enabled, t.overlay_enable);
+                ui.checkbox(&mut self.preview_enabled, t.preview_enable);
                 egui::ComboBox::from_label(t.toast_lang_label)
                     .selected_text(t.toast_lang_opts[self.overlay_lang])
                     .show_ui(ui, |ui| {

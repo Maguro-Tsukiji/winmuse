@@ -86,6 +86,9 @@ enabled = true
 
 [overlay]
 enabled = true
+
+[preview]
+enabled = true
 ```
 
 Token generation (PowerShell):

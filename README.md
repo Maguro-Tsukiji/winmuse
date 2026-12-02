@@ -160,6 +160,25 @@ holds under Windows display scaling ≠ 100%.
 Any tool call implicitly begins an operation (the overlay appears).
 An idle operation ends itself after 10 minutes.
 
+### Action preview window
+
+While an operation runs, a small preview window sits at the
+top-right of the screen (modelled on Cua Driver's experimental PiP
+preview). After each action it shows what the agent just did: for
+UI Automation actions, a capture of the target window itself — taken
+with `PrintWindow`, so it works even while the window is behind
+others — and for coordinate actions, a capture of the screen, each
+with a one-line label (`set_element_value (25 chars)`, `click (…)`).
+Typed text is labelled by length only, never by content.
+
+The window never steals focus (`WS_EX_NOACTIVATE`). It carries two
+buttons the person at the PC can click: **Bring to front** raises
+the window the last action targeted, and **Close** dismisses the
+preview until the next action. Like the overlay, it hides itself
+while the agent takes a screenshot, so agent screenshots stay clean.
+Disable it with `[preview] enabled = false` in the config or in the
+Settings GUI.
+
 ## Permission profiles
 
 Set in `%LOCALAPPDATA%\winmuse\config.toml` or via the Settings GUI.

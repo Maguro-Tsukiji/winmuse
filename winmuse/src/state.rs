@@ -69,6 +69,41 @@ impl Default for OpState {
     }
 }
 
+/// Latest action-preview frame (see preview.rs). The server pushes
+/// a frame after each successful action; the preview thread renders
+/// it into the small top-right window.
+pub struct PreviewState {
+    pub rgba: Vec<u8>, // straight-alpha RGBA, w x h
+    pub w: u32,
+    pub h: u32,
+    pub label: String,
+    pub target_hwnd: isize, // window the last action acted on
+    pub seq: u64,           // bumped on every push
+    pub dismissed: bool,    // user clicked Close; hide until next push
+    pub hwnd: isize,
+    pub visible: bool,
+    pub btn_front: (i32, i32, i32, i32), // x, y, w, h, window coords
+    pub btn_close: (i32, i32, i32, i32),
+}
+
+impl Default for PreviewState {
+    fn default() -> Self {
+        Self {
+            rgba: Vec::new(),
+            w: 0,
+            h: 0,
+            label: String::new(),
+            target_hwnd: 0,
+            seq: 0,
+            dismissed: false,
+            hwnd: 0,
+            visible: false,
+            btn_front: (0, 0, 0, 0),
+            btn_close: (0, 0, 0, 0),
+        }
+    }
+}
+
 pub const CANCELLED_MSG: &str = "CANCELLED: the user pressed ESC and stopped the operation. \
 Do not retry any action. Report the cancellation to the user; \
 call operation_begin only for a new, user-approved operation.";
@@ -94,6 +129,7 @@ impl Default for ServerControl {
 pub struct Shared {
     pub scale: Mutex<ScaleState>,
     pub op: Mutex<OpState>,
+    pub preview: Mutex<PreviewState>,
     pub config: RwLock<Config>,
     pub audit_path: PathBuf,
     pub control: ServerControl,
@@ -106,6 +142,7 @@ impl Shared {
         Self {
             scale: Mutex::new(ScaleState::default()),
             op: Mutex::new(OpState::default()),
+            preview: Mutex::new(PreviewState::default()),
             config: RwLock::new(config),
             audit_path,
             control: ServerControl::default(),

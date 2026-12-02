@@ -51,6 +51,8 @@ pub struct Config {
     pub server_port: Option<u16>,
     /// [overlay] presentation settings.
     pub overlay_enabled: bool,
+    /// [preview] action preview window (top-right, no focus steal).
+    pub preview_enabled: bool,
     /// "" = follow the OS language, otherwise "ja" or "en".
     pub overlay_lang: String,
     /// Custom operating-toast texts ("" = language preset).
@@ -73,6 +75,7 @@ impl Default for Config {
             server_host: None,
             server_port: None,
             overlay_enabled: true,
+            preview_enabled: true,
             overlay_lang: String::new(),
             overlay_title: String::new(),
             overlay_sub: String::new(),
@@ -97,6 +100,12 @@ struct RawConfig {
     audit: Option<RawAudit>,
     server: Option<RawServer>,
     overlay: Option<RawOverlay>,
+    preview: Option<RawPreview>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawPreview {
+    enabled: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -240,6 +249,11 @@ pub fn load(path: &PathBuf) -> Result<Config, String> {
             cfg.overlay_sub = t;
         }
     }
+    if let Some(pv) = raw.preview {
+        if let Some(b) = pv.enabled {
+            cfg.preview_enabled = b;
+        }
+    }
     Ok(cfg)
 }
 
@@ -305,6 +319,8 @@ pub fn save(path: &PathBuf, cfg: &Config) -> std::io::Result<()> {
     if !cfg.overlay_sub.is_empty() {
         out.push_str(&format!("sub = \"{}\"\n", esc(&cfg.overlay_sub)));
     }
+    out.push_str("\n[preview]\n");
+    out.push_str(&format!("enabled = {}\n", cfg.preview_enabled));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
