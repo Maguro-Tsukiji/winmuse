@@ -25,6 +25,7 @@ mod server;
 mod state;
 mod status;
 mod tray;
+mod uia;
 mod win;
 
 use std::sync::atomic::Ordering;

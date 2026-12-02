@@ -109,6 +109,12 @@ pub fn process_name_of_hwnd(hwnd: HWND) -> Option<String> {
     }
 }
 
+/// Same, from the raw handle value used in window listings and
+/// UIA element refs.
+pub fn process_name_of_hwnd_value(hwnd: isize) -> Option<String> {
+    process_name_of_hwnd(HWND(hwnd as *mut _))
+}
+
 /// Executable name of the process owning the top-level window under
 /// a screen point (real pixels). The click-through overlay window is
 /// skipped by WindowFromPoint itself.

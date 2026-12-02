@@ -17,6 +17,7 @@ use crate::capture;
 use crate::config::{Config, Profile};
 use crate::input;
 use crate::state::Shared;
+use crate::uia;
 use crate::win;
 
 #[derive(Clone)]
@@ -116,6 +117,38 @@ impl CuServer {
                 schema(json!({"type": "object", "properties": {
                     "title": {"type": "string"}}, "required": ["title"]})),
             ),
+            Tool::new(
+                "list_elements",
+                "Read a window's UI Automation control tree (no screenshot needed). Give `hwnd` from list_windows, or a `title` substring. Each element has a `ref` (valid ~2 minutes) usable with get_element_text / invoke_element / set_element_value, its name, control type, real-pixel rect, and the patterns it supports. Works on background windows. Large trees are capped by max_depth / max_items; prune drops anonymous non-actionable leaves.",
+                schema(json!({"type": "object", "properties": {
+                    "hwnd": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "max_depth": {"type": "integer", "default": 8},
+                    "max_items": {"type": "integer", "default": 500},
+                    "prune": {"type": "boolean", "default": true}}})),
+            ),
+            Tool::new(
+                "get_element_text",
+                "Read an element's text via its Value or Text pattern. Password elements never return their value.",
+                schema(json!({"type": "object", "properties": {
+                    "ref": {"type": "string"}}, "required": ["ref"]})),
+            ),
+            Tool::new(
+                "invoke_element",
+                "Act on an element without moving the mouse or focusing its window: pattern is one of invoke (default), toggle, select, expand, collapse — whichever the element listed in list_elements.",
+                schema(json!({"type": "object", "properties": {
+                    "ref": {"type": "string"},
+                    "pattern": {"type": "string", "default": "invoke"}},
+                    "required": ["ref"]})),
+            ),
+            Tool::new(
+                "set_element_value",
+                "Set an element's text via its Value pattern. Does not use the clipboard and does not focus the window. Refused for password and read-only elements.",
+                schema(json!({"type": "object", "properties": {
+                    "ref": {"type": "string"},
+                    "value": {"type": "string"}},
+                    "required": ["ref", "value"]})),
+            ),
         ]
     }
 
@@ -154,7 +187,7 @@ impl CuServer {
                 );
             }
         };
-        const READ_ONLY: [&str; 3] = ["screenshot", "screen_info", "list_windows"];
+        const READ_ONLY: [&str; 5] = ["screenshot", "screen_info", "list_windows", "list_elements", "get_element_text"];
         if matches!(name, "operation_begin" | "operation_end" | "operation_status") {
             let (result, decision) = self.dispatch_op(name, args, &cfg);
             log(decision);
@@ -288,6 +321,43 @@ impl CuServer {
                 Ok(msg) => text(msg),
                 Err(e) => err(e),
             },
+            "list_elements" => {
+                let hwnd = if a.get("hwnd").and_then(|v| v.as_i64()).is_some() {
+                    gi("hwnd", 0) as isize
+                } else {
+                    let title = gs("title", "");
+                    match win::list_windows()
+                        .into_iter()
+                        .find(|(_, t)| t.to_lowercase().contains(&title.to_lowercase()) && !title.is_empty())
+                    {
+                        Some((h, _)) => h,
+                        None => {
+                            return err(format!(
+                                "no window with a title containing '{title}' (or pass hwnd from list_windows)"
+                            ))
+                        }
+                    }
+                };
+                let max_depth = gi("max_depth", 8).clamp(1, 32) as usize;
+                let max_items = gi("max_items", 500).clamp(1, 5000) as usize;
+                let prune = a.get("prune").and_then(|v| v.as_bool()).unwrap_or(true);
+                match uia::list_elements(hwnd, max_depth, max_items, prune) {
+                    Ok(s) => text(s),
+                    Err(e) => err(e),
+                }
+            }
+            "get_element_text" => match uia::get_element_text(&gs("ref", "")) {
+                Ok(s) => text(s),
+                Err(e) => err(e),
+            },
+            "invoke_element" => match uia::invoke_element(&gs("ref", ""), &gs("pattern", "invoke")) {
+                Ok(s) => text(s),
+                Err(e) => err(e),
+            },
+            "set_element_value" => match uia::set_element_value(&gs("ref", ""), &gs("value", "")) {
+                Ok(s) => text(s),
+                Err(e) => err(e),
+            },
             _ => err(format!("unknown tool '{name}'")),
         }
     }
@@ -341,6 +411,7 @@ impl CuServer {
                 }
             }
             "operation_end" => {
+                uia::clear_cache();
                 let was_cancelled = {
                     let mut op = self.shared.op.lock().unwrap();
                     op.active = false;
@@ -457,6 +528,23 @@ impl CuServer {
                                 "window '{title}' belongs to '{p}', which is not in the guided allowlist"
                             )),
                             None => None, // no such window; the tool itself reports it
+                        }
+                    }
+                    // UIA actions are judged by the process that owns
+                    // the element's window — never by the foreground
+                    // app, since background operation is the point.
+                    "invoke_element" | "set_element_value" => {
+                        let r = a.get("ref").and_then(|v| v.as_str()).unwrap_or("");
+                        match uia::hwnd_of_ref(r)
+                            .and_then(|h| win::process_name_of_hwnd_value(h))
+                        {
+                            Some(p) if cfg.allows(&p) => None,
+                            Some(p) => Some(format!(
+                                "element belongs to '{p}', which is not in the guided allowlist"
+                            )),
+                            None => Some(format!(
+                                "could not determine the process owning ref '{r}'; refusing in guided mode"
+                            )),
                         }
                     }
                     _ => None,

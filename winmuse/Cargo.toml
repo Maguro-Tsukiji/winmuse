@@ -1,6 +1,6 @@
 [package]
 name = "winmuse"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 description = "Computer Use for Windows, over Tailscale: an MCP server that lets an AI agent on another machine see and operate this Windows PC's desktop."
 license = "MIT"
@@ -29,6 +29,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
+    "Win32_UI_Accessibility",
+    "Win32_System_Com",
     "Win32_System_Threading",
     "Win32_System_LibraryLoader",
     "Win32_NetworkManagement_IpHelper",

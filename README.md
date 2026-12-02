@@ -119,13 +119,15 @@ environment variables (the legacy `CU_BRIDGE_*` names still work). Or point any 
 `http://<tailscale-ip>:18081/mcp` (Streamable HTTP, protocol
 version 2025-03-26).
 
-## Tools (13)
+## Tools (17)
 
 | Tool | Kind | Notes |
 |---|---|---|
 | `screenshot` | read | PNG, scaled to ≤1280 px wide; sets the coordinate scale |
 | `screen_info` | read | real size, scaled size, scale, cursor position |
 | `list_windows` | read | visible windows with titles and geometry |
+| `list_elements` | read | a window's UI Automation control tree; issues element refs |
+| `get_element_text` | read | an element's Value/Text content (never a password value) |
 | `operation_begin` | op | starts an operation (shows the overlay) |
 | `operation_end` | op | ends the operation (hides the overlay) |
 | `operation_status` | op | state, profile, allowlist, overlay visibility |
@@ -136,6 +138,18 @@ version 2025-03-26).
 | `key_press` | action | `+`-separated combos, e.g. `ctrl+shift+esc` |
 | `type_text` | action | pastes via the clipboard (Unicode-safe) |
 | `focus_window` | action | raise a window by title substring |
+| `invoke_element` | action | Invoke/Toggle/Select/Expand an element by ref — no focus, no cursor |
+| `set_element_value` | action | set an element's text by ref — no clipboard, no focus |
+
+**Two control paths.** The coordinate tools above drive the real
+cursor and need the target window in front. The UI Automation tools
+(`list_elements` and friends) act on the control tree instead:
+they work on background windows, leave the user's cursor and focus
+alone, and are the better choice whenever the app exposes a decent
+accessibility tree (most Win32/WPF/UWP apps and Office do; games
+and canvas-drawn UIs generally do not — the coordinate path remains
+for those). In the `guided` profile, UIA actions are judged by the
+process owning the element's window, not by the foreground app.
 
 **Coordinate convention:** screenshots are scaled to at most 1280 px
 wide. All mouse coordinates are given in that scaled image's pixel
@@ -168,9 +182,9 @@ Options:
   `REFUSED`.
 - **Audit log** — every tool call is appended as one JSON line to
   `%LOCALAPPDATA%\winmuse\audit.jsonl` with the profile and the
-  decision (`ok` / `refused` / `cancelled`). `type_text` is logged as
-  a character count plus a short SHA-256 prefix, never as raw text.
-  Screenshots are not stored.
+  decision (`ok` / `refused` / `cancelled`). `type_text` and
+  `set_element_value` are logged as a character count plus a short
+  SHA-256 prefix, never as raw text. Screenshots are not stored.
 
 ## Tray icon and Settings
 

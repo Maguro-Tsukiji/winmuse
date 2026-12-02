@@ -2,8 +2,9 @@
 //! `%LOCALAPPDATA%\winmuse\audit.jsonl` (never in temp — an audit
 //! trail Disk Cleanup can erase is not an audit trail).
 //!
-//! `type_text` is logged as length + a short SHA-256 prefix, never
-//! the raw text. Screenshots are logged as calls, never stored.
+//! `type_text` and `set_element_value` are logged as length + a
+//! short SHA-256 prefix, never the raw text. Screenshots are logged
+//! as calls, never stored.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -39,17 +40,26 @@ pub fn now_iso8601() -> String {
 }
 
 /// The argument summary written to the log. Everything is logged as
-/// given (coordinates, key combos) except type_text, which is
-/// reduced to a character count and a SHA-256 prefix.
+/// given (coordinates, key combos) except type_text and
+/// set_element_value, which are reduced to a character count and a
+/// SHA-256 prefix. Element text read back by get_element_text is a
+/// tool *result*, never an argument, so it never lands here.
 pub fn summarize_args(tool: &str, args: Option<&Map<String, Value>>) -> Value {
-    if tool == "type_text" {
+    if tool == "type_text" || tool == "set_element_value" {
+        let key = if tool == "type_text" { "text" } else { "value" };
         let text = args
-            .and_then(|a| a.get("text"))
+            .and_then(|a| a.get(key))
             .and_then(|v| v.as_str())
             .unwrap_or("");
         let digest = Sha256::digest(text.as_bytes());
         let prefix: String = digest.iter().take(4).map(|b| format!("{b:02x}")).collect();
-        return json!({"chars": text.chars().count(), "sha256_8": prefix});
+        let mut summary = json!({"chars": text.chars().count(), "sha256_8": prefix});
+        if tool == "set_element_value" {
+            if let Some(r) = args.and_then(|a| a.get("ref")) {
+                summary["ref"] = r.clone();
+            }
+        }
+        return summary;
     }
     match args {
         Some(a) => Value::Object(a.clone()),
