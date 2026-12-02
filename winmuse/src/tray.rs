@@ -125,8 +125,8 @@ fn make_icon(rgb: (u8, u8, u8)) -> HICON {
         };
         let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
         let color = match CreateDIBSection(Some(screen_dc), &mut bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-            Ok(b) => b,
-            Err(_) => {
+            Ok(b) if !bits.is_null() => b,
+            _ => {
                 ReleaseDC(None, screen_dc);
                 return HICON::default();
             }
@@ -146,8 +146,18 @@ fn make_icon(rgb: (u8, u8, u8)) -> HICON {
             }
         }
         let mut mask_bits: *mut core::ffi::c_void = std::ptr::null_mut();
-        let mask = CreateDIBSection(Some(screen_dc), &mut bmi, DIB_RGB_COLORS, &mut mask_bits, None, 0)
-            .unwrap_or_default();
+        // The mask must be checked exactly like the color bitmap:
+        // on failure mask_bits stays null, and writing the mask
+        // bytes through it (the old unwrap_or_default path) is a
+        // null-pointer write.
+        let mask = match CreateDIBSection(Some(screen_dc), &mut bmi, DIB_RGB_COLORS, &mut mask_bits, None, 0) {
+            Ok(b) if !mask_bits.is_null() => b,
+            _ => {
+                let _ = DeleteObject(HGDIOBJ(color.0));
+                ReleaseDC(None, screen_dc);
+                return HICON::default();
+            }
+        };
         std::ptr::write_bytes(mask_bits as *mut u8, 0, (S * S * 4) as usize);
         let info = ICONINFO {
             fIcon: windows::core::BOOL(1),

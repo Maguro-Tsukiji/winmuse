@@ -210,6 +210,18 @@ impl CuServer {
                 "REFUSED: local arm required \u{2014} the PC user must press F9 after operation_begin before input is accepted",
             )]);
         }
+        // Coordinate actions: keep the preview window hidden for
+        // the whole check + action. The preview is not
+        // click-through (it carries buttons) and is invisible in
+        // the agent's own screenshots, so without this the agent's
+        // clicks in the top-right corner would land on the preview
+        // itself — and the guided point check would see
+        // 'winmuse.exe' there and refuse.
+        let _pv_guard = if matches!(name, "click" | "drag" | "scroll") {
+            Some(crate::preview::SuspendGuard::new(&self.shared))
+        } else {
+            None
+        };
         if let Some(reason) = self.profile_check(name, args, &cfg) {
             log("refused");
             return CallToolResult::success(vec![ContentBlock::text(format!(
@@ -219,7 +231,7 @@ impl CuServer {
         let result = self.dispatch_body(name, args);
         log("ok");
         if result.is_error != Some(true) {
-            crate::preview::push_after_action(&self.shared, name, args);
+            crate::preview::queue_after_action(&self.shared, name, args);
         }
         result
     }
@@ -422,6 +434,16 @@ impl CuServer {
                     op.armed = false;
                     op.cancelled
                 };
+                {
+                    // Clear the preview frame, so the next operation
+                    // does not resurrect the previous one's last
+                    // action before its own first action lands.
+                    let mut pv = self.shared.preview.lock().unwrap();
+                    pv.seq = 0;
+                    pv.rgba.clear();
+                    pv.pending = None;
+                    pv.dismissed = false;
+                }
                 if was_cancelled {
                     (text("operation ended (was cancelled)".to_string()), "ok")
                 } else {
@@ -618,7 +640,17 @@ impl ServerHandler for CuServer {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let result = self.dispatch(&request.name, request.arguments.as_ref());
+        // dispatch performs blocking Win32 work (input injection,
+        // captures, UIA round-trips with multi-second timeouts), so
+        // run it on the blocking pool instead of an async worker.
+        let server = self.clone();
+        let name = request.name.to_string();
+        let arguments = request.arguments.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            server.dispatch(&name, arguments.as_ref())
+        })
+        .await
+        .map_err(|e| McpError::internal_error(format!("dispatch task failed: {e}"), None))?;
         Ok(CallToolResponse::Complete(result))
     }
 }

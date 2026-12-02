@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, RwLock};
+use std::sync::{Condvar, Mutex, RwLock};
 use std::time::Instant;
 
 use crate::config::Config;
@@ -69,6 +69,16 @@ impl Default for OpState {
     }
 }
 
+/// A queued preview capture (see preview.rs). queue_after_action
+/// stores the latest action here; the capture worker takes it
+/// after a short settle delay, coalescing bursts of actions into
+/// one capture of the most recent one.
+pub struct PendingPreview {
+    pub label: String,
+    pub target_hwnd: isize,
+    pub at: std::time::Instant,
+}
+
 /// Latest action-preview frame (see preview.rs). The server pushes
 /// a frame after each successful action; the preview thread renders
 /// it into the small top-right window.
@@ -80,6 +90,8 @@ pub struct PreviewState {
     pub target_hwnd: isize, // window the last action acted on
     pub seq: u64,           // bumped on every push
     pub dismissed: bool,    // user clicked Close; hide until next push
+    pub pending: Option<PendingPreview>,
+    pub suspend: u32, // >0: keep hidden (coordinate action in flight / worker screen capture)
     pub hwnd: isize,
     pub visible: bool,
     pub btn_front: (i32, i32, i32, i32), // x, y, w, h, window coords
@@ -96,6 +108,8 @@ impl Default for PreviewState {
             target_hwnd: 0,
             seq: 0,
             dismissed: false,
+            pending: None,
+            suspend: 0,
             hwnd: 0,
             visible: false,
             btn_front: (0, 0, 0, 0),
@@ -130,6 +144,7 @@ pub struct Shared {
     pub scale: Mutex<ScaleState>,
     pub op: Mutex<OpState>,
     pub preview: Mutex<PreviewState>,
+    pub preview_cv: Condvar,
     pub config: RwLock<Config>,
     pub audit_path: PathBuf,
     pub control: ServerControl,
@@ -143,6 +158,7 @@ impl Shared {
             scale: Mutex::new(ScaleState::default()),
             op: Mutex::new(OpState::default()),
             preview: Mutex::new(PreviewState::default()),
+            preview_cv: Condvar::new(),
             config: RwLock::new(config),
             audit_path,
             control: ServerControl::default(),

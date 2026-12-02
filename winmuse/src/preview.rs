@@ -55,29 +55,109 @@ static DOWN_BTN: std::sync::Mutex<i32> = std::sync::Mutex::new(0); // 0 none, 1 
 
 pub fn spawn(shared: Arc<Shared>) {
     let _ = SHARED.set(shared.clone());
+    let worker_shared = shared.clone();
+    std::thread::spawn(move || capture_worker(worker_shared));
     std::thread::spawn(move || run(shared));
 }
 
-/// Called by the server after a successful action tool call. Waits
-/// briefly for the UI to settle, captures the target window (UIA
-/// actions) or the screen (coordinate actions), and stores the
-/// frame for the preview thread to present.
-pub fn push_after_action(shared: &Arc<Shared>, name: &str, args: Option<&Map<String, Value>>) {
+/// Called by the server after a successful action tool call. Cheap
+/// and non-blocking: it only records what happened (label + target
+/// window). The capture worker performs the settle wait and the
+/// actual capture off the response path, coalescing bursts of
+/// actions into a single capture of the latest one.
+pub fn queue_after_action(shared: &Arc<Shared>, name: &str, args: Option<&Map<String, Value>>) {
     if !shared.config.read().unwrap().preview_enabled {
         return;
     }
-    std::thread::sleep(Duration::from_millis(120));
     let label = action_label(name, args);
     let target = target_hwnd(name, args);
-    if let Some((rgba, w, h)) = capture::grab_preview_rgba(target) {
+    {
         let mut pv = shared.preview.lock().unwrap();
-        pv.rgba = rgba;
-        pv.w = w;
-        pv.h = h;
-        pv.label = label;
-        pv.target_hwnd = target;
-        pv.seq += 1;
-        pv.dismissed = false;
+        pv.pending = Some(crate::state::PendingPreview {
+            label,
+            target_hwnd: target,
+            at: std::time::Instant::now(),
+        });
+    }
+    shared.preview_cv.notify_all();
+}
+
+/// RAII guard that keeps the preview window hidden while held.
+/// Used around coordinate actions (click / drag / scroll): the
+/// preview is not click-through (it carries buttons), so without
+/// this it would absorb the agent's own input in the top-right
+/// corner and trip the guided profile's point check (the window at
+/// that point would be winmuse.exe itself).
+pub struct SuspendGuard(Arc<Shared>);
+
+impl SuspendGuard {
+    pub fn new(shared: &Arc<Shared>) -> Self {
+        {
+            let mut pv = shared.preview.lock().unwrap();
+            pv.suspend += 1;
+        }
+        // The preview thread polls every 40 ms; give it time to
+        // actually hide the window before input is injected.
+        std::thread::sleep(Duration::from_millis(70));
+        Self(shared.clone())
+    }
+}
+
+impl Drop for SuspendGuard {
+    fn drop(&mut self) {
+        let mut pv = self.0.preview.lock().unwrap();
+        pv.suspend = pv.suspend.saturating_sub(1);
+    }
+}
+
+/// Capture worker: waits for queued actions, lets the UI settle
+/// for 120 ms after the latest one, then captures. For screen
+/// frames (coordinate actions) the preview hides itself first, so
+/// it never appears inside its own frame; PrintWindow captures of
+/// a target window are unaffected either way.
+fn capture_worker(shared: Arc<Shared>) {
+    loop {
+        let pending = {
+            let mut pv = shared.preview.lock().unwrap();
+            loop {
+                if pv.pending.is_some() {
+                    let elapsed = pv.pending.as_ref().unwrap().at.elapsed();
+                    if elapsed >= Duration::from_millis(120) {
+                        break pv.pending.take().unwrap();
+                    }
+                    let (guard, _) = shared
+                        .preview_cv
+                        .wait_timeout(pv, Duration::from_millis(120) - elapsed)
+                        .unwrap();
+                    pv = guard;
+                } else {
+                    pv = shared.preview_cv.wait(pv).unwrap();
+                }
+            }
+        };
+        let screen_frame = pending.target_hwnd == 0;
+        if screen_frame {
+            {
+                let mut pv = shared.preview.lock().unwrap();
+                pv.suspend += 1;
+            }
+            std::thread::sleep(Duration::from_millis(70));
+        }
+        let frame = capture::grab_preview_rgba(pending.target_hwnd);
+        if screen_frame {
+            let mut pv = shared.preview.lock().unwrap();
+            pv.suspend = pv.suspend.saturating_sub(1);
+        }
+        if let Some((rgba, w, h)) = frame {
+            let mut pv = shared.preview.lock().unwrap();
+            pv.rgba = rgba;
+            pv.w = w;
+            pv.h = h;
+            pv.label = pending.label;
+            pv.target_hwnd = pending.target_hwnd;
+            pv.seq += 1;
+            pv.dismissed = false;
+        }
     }
 }
 
@@ -325,8 +405,7 @@ struct Frame {
 
 /// Render the whole preview window bitmap; also reports the button
 /// rectangles (window coordinates) for hit-testing.
-fn render(shared: &Arc<Shared>, frame: &Frame) -> (Vec<u8>, i32, i32, (i32, i32, i32, i32), (i32, i32, i32, i32)) {
-    let ja = crate::config::effective_lang(&shared.config.read().unwrap()) == "ja";
+fn render(frame: &Frame, ja: bool) -> (Vec<u8>, i32, i32, (i32, i32, i32, i32), (i32, i32, i32, i32)) {
     let front_txt = if ja { "前面に表示" } else { "Bring to front" };
     let close_txt = if ja { "閉じる" } else { "Close" };
 
@@ -609,14 +688,25 @@ fn run(shared: Arc<Shared>) {
                 DispatchMessageW(&msg);
             }
         }
-        let (want, frame, seq) = {
-            let cfg = shared.config.read().unwrap();
-            let op = shared.op.lock().unwrap();
+        // Snapshot each lock separately and never hold one while
+        // taking another: the overlay thread historically took
+        // op -> config while this thread took config -> op, which
+        // (with the config watcher's write) could deadlock.
+        let (want, frame, seq, ja) = {
+            let (preview_on, ja) = {
+                let cfg = shared.config.read().unwrap();
+                (cfg.preview_enabled, crate::config::effective_lang(&cfg) == "ja")
+            };
+            let (active, cancelled, op_suspend) = {
+                let op = shared.op.lock().unwrap();
+                (op.active, op.cancelled, op.suspend)
+            };
             let pv = shared.preview.lock().unwrap();
-            let want = cfg.preview_enabled
-                && op.active
-                && !op.cancelled
-                && op.suspend == 0
+            let want = preview_on
+                && active
+                && !cancelled
+                && op_suspend == 0
+                && pv.suspend == 0
                 && pv.seq > 0
                 && !pv.dismissed;
             let frame = if want && pv.seq != rendered_seq {
@@ -629,7 +719,7 @@ fn run(shared: Arc<Shared>) {
             } else {
                 None
             };
-            (want, frame, pv.seq)
+            (want, frame, pv.seq, ja)
         };
         let visible = shared.preview.lock().unwrap().visible;
         if !want {
@@ -641,7 +731,7 @@ fn run(shared: Arc<Shared>) {
                 pv.visible = false;
             }
         } else if let Some(frame) = frame {
-            let (buf, w, h, front, close) = render(&shared, &frame);
+            let (buf, w, h, front, close) = render(&frame, ja);
             {
                 let mut pv = shared.preview.lock().unwrap();
                 pv.btn_front = front;

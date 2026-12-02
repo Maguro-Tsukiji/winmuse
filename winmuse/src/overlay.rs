@@ -546,6 +546,12 @@ fn run(shared: Arc<Shared>) {
         esc_was_down = esc_down || esc_hit;
 
         let want = {
+            // Read the config value BEFORE taking the op lock and
+            // drop the guard at the semicolon: holding op while
+            // taking config (the old order here) inverts the
+            // config -> op order used elsewhere and, together with
+            // the config watcher's write lock, can deadlock.
+            let overlay_on = shared.config.read().unwrap().overlay_enabled;
             let op = shared.op.lock().unwrap();
             let m = if op.flash_until.map_or(false, |f| now < f) {
                 Some(OverlayMode::Cancelled)
@@ -556,7 +562,6 @@ fn run(shared: Arc<Shared>) {
             } else {
                 None
             };
-            let overlay_on = shared.config.read().unwrap().overlay_enabled;
             if op.suspend > 0 || !overlay_on {
                 None
             } else {
